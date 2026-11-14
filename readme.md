@@ -1,7 +1,7 @@
 # AgroShield — Autonomous Agricultural Intelligence & Climate Resilience
 
 > **"Predict with Satellites. Protect with Science. Prosper with Markets."**  
-> *A neuro-symbolic Generative AI agricultural intelligence platform that thinks like a senior agronomist and speaks like a village elder — fusing live satellite telemetry, official APMC economics, and scientific ICAR RAG into deterministic, hallucination-free generative farm advisories.*
+> *A neuro-symbolic Generative AI agricultural intelligence platform that thinks like a senior agronomist and speaks like a village elder — fusing live satellite telemetry, official APMC economics, and scientific ICAR RAG into grounded, evidence-backed generative farm advisories.*
 
 **Live Application:** [https://agro-shield-rho.vercel.app/](https://agro-shield-rho.vercel.app/)  
 **Demo Video:** [https://youtu.be/u1vQJKROZCY](https://youtu.be/u1vQJKROZCY?si=SClAaEoFSAWDTl98)  
@@ -108,7 +108,7 @@ AgroShield delivers 7 integrated, production-grade capabilities designed specifi
 
 ## Core Innovation: The Neuro-Symbolic GenAI Pipeline
 
-AgroShield eliminates hallucinations through a **hybrid Neuro-Symbolic architecture**: deterministic Python biological modeling handles the arithmetic, while Google Gemini handles multimodal perception, semantic synthesis, and vernacular reasoning.
+AgroShield significantly mitigates hallucinations through a **hybrid Neuro-Symbolic architecture**: deterministic Python biological modeling handles the arithmetic, while Google Gemini handles multimodal perception, semantic synthesis, and vernacular reasoning.
 
 ```mermaid
 flowchart TD
@@ -129,8 +129,8 @@ flowchart TD
 
     B --> SYMBOLIC
 
-    subgraph RAG ["2. High-Performance Knowledge Retrieval"]
-        E["Digitized ICAR Bulletins & SAU Packages"]:::rag --> F["384-Dim Semantic Embeddings<br/>Sub-1ms CPU Vectorization"]:::rag
+    subgraph RAG ["2. Knowledge Retrieval Tier"]
+        E["Curated ICAR Reference Bulletins"]:::rag --> F["384-Dim Hashed Vectorizer<br/>Sub-1ms CPU Vectorization"]:::rag
         F --> G["Neon PostgreSQL + pgvector<br/>Sub-5ms HNSW Cosine Index Search"]:::rag
     end
 
@@ -161,20 +161,22 @@ flowchart TD
 
 ---
 
-### 2. Sub-5ms Dense Semantic RAG (pgvector + HNSW)
-* **Corpus Grounding:** Digitized packages of practices from **ICAR-CICR** (Central Institute for Cotton Research) and State Agricultural Universities.
-* **HNSW Vector Retrieval:** Queries the Neon Cloud PostgreSQL vector store using cosine distance:
+### 2. Sub-5ms Vector RAG (pgvector + HNSW)
+* **Knowledge Corpus:** Curated reference dataset of foundational agronomic guidance from **ICAR-CICR** (Central Institute for Cotton Research, Nagpur) and **ICAR-IIWBR** (Indian Institute of Wheat and Barley Research, Karnal) covering moisture stress, terminal heat, and pest management.
+* **Embedding Strategy:** 384-dimensional multi-pass n-gram hashing vectorizer running in $<1\text{ms}$ on CPU with zero heavy external PyTorch dependencies, allowing fast, deterministic cloud deployment without binary bloat.
+* **HNSW Vector Retrieval:** Queries the Neon Cloud PostgreSQL vector store using cosine distance, filtering by crop and prioritizing matching growth stages to return the top 3 relevant chunks:
   ```sql
   SELECT c.clean_text, c.page_number, d.title,
          (1 - (e.embedding <=> CAST(:query_vector AS vector))) AS similarity_score
   FROM document_embeddings e
   JOIN agricultural_document_chunks c ON c.id = e.chunk_id
   JOIN agricultural_documents d ON d.id = c.document_id
-  WHERE c.crop_name ILIKE :crop_name
-  ORDER BY e.embedding <=> CAST(:query_vector AS vector) ASC
-  LIMIT 4;
+  WHERE (c.crop_name ILIKE :crop_name OR c.crop_name IS NULL)
+  ORDER BY (CASE WHEN c.growth_stage ILIKE :stage THEN 0 ELSE 1 END) ASC,
+           e.embedding <=> CAST(:query_vector AS vector) ASC
+  LIMIT 3;
   ```
-* **Citation Provenance:** Every synthesized tip links to the exact research paper, authoring institution, and page number.
+* **Citation Provenance:** Every synthesized tip links back to the source research document, issuing institution, and reference page number.
 
 ---
 
@@ -185,13 +187,14 @@ flowchart TD
 
 ---
 
-### 4. Constrained Decoding & Zero-Hallucination Schema
-* **Format Enforcement:** Gemini's `response_mime_type: "application/json"` forces schema compliance without Markdown wrappers.
+### 4. Constrained Decoding & Factual Grounding Guardrails
+* **Format Enforcement:** Gemini's `response_mime_type: "application/json"` forces strict schema compliance without conversational filler or Markdown wrappers.
 * **Low-Temperature Determinism:** Configured at $T=0.2$ to suppress creative hallucinations and enforce adherence to retrieved scientific context.
 * **Explicit Action Timelines:** Forces output into three actionable categories:
   * `[Immediate Step - Next 24 Hours]` (e.g., withhold fertilizer before heavy rain)
   * `[Preventative Measure - Next 48-72 Hours]` (e.g., install yellow sticky traps)
   * `[Field Monitoring - Daily Inspection]` (e.g., scout 20 random plants for bollworm eggs)
+* **Layered Safety & Fallback Net:** Prompt guardrails direct the model to ground answers in provided ICAR evidence and refuse unverified chemical dosages. In the event of API timeouts or network errors, the orchestrator triggers a deterministic, rule-based fallback safety net for common agronomic interventions.
 
 ---
 
@@ -247,9 +250,9 @@ sequenceDiagram
 | Layer | Component | Technical Role |
 | :--- | :--- | :--- |
 | **Generative AI** | **Google Gemini 3.5 Flash Lite** | Fast multimodal reasoning, vision diagnostics, and JSON-constrained synthesis |
-| **Vector Database** | **Neon Cloud Serverless PostgreSQL** | Cloud Postgres with `pgvector` HNSW indexing (`vector_cosine_ops`) |
-| **Embeddings** | **Semantic Hashed Dense Vectors** | 384-dimensional unit-normalized dense vectors ($<1\text{ms}$ CPU inference) |
-| **Backend Framework** | **FastAPI (Python 3.13) + Uvicorn** | Asynchronous ASGI API server with connection pooling and Pydantic validation |
+| **Vector Database** | **Neon Cloud Serverless PostgreSQL** | Cloud Postgres with `pgvector` HNSW indexing over curated ICAR reference corpus |
+| **Embeddings** | **384-Dim Hashed Vectorizer** | Fast CPU-native multi-pass hashing vectorizer ($<1\text{ms}$ latency, zero PyTorch dependency) |
+| **Backend Framework** | **FastAPI (Python 3.13) + Uvicorn** | Asynchronous ASGI API server running sequential multi-step agent orchestration and audit logging |
 | **Frontend Framework** | **React 19 + TypeScript + Vite 8** | Reactive single-page client with sub-second HMR |
 | **UI & Styling** | **Tailwind CSS + Lucide Icons** | High-contrast rural daylight palette (`#FEFADC` / `#241909`) |
 | **Data Visualizations** | **Recharts** | Interactive 14-day Mandi price projections and MSP benchmark lines |
@@ -265,7 +268,7 @@ sequenceDiagram
 | :--- | :--- | :--- | :---: |
 | **Weather Telemetry** | Genuine meteorological feed | Live Open-Meteo satellite API at exact farm coordinates | 100% Live |
 | **Mandi Pricing** | Genuine market data | Daily APMC arrivals & prices via data.gov.in AGMARKNET | 100% Live |
-| **AI Grounding** | No hallucinated recommendations | Deterministic GDD scoring + pgvector ICAR research RAG | Grounded |
+| **AI Grounding** | Layered hallucination mitigation | Deterministic GDD scoring + pgvector RAG + strict safety guardrails | Grounded |
 | **Execution Observability** | Non-fabricated agent traces | Real millisecond latency logs measuring each step & tool | Transparent |
 | **Multimodal Vision** | Real visual processing | Gemini Vision inspects uploaded foliage photos in real-time | Multimodal |
 

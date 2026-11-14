@@ -357,6 +357,11 @@ FARM CONTEXT:
 FARMER QUESTION:
 "{farmer_query}"
 
+GROUNDING RULES:
+1. Base your recommendations strictly on the provided FARM CONTEXT, live weather telemetry, and ICAR Research Guidelines.
+2. Do not invent unverified chemical pesticide doses or toxic mixtures. Prioritize non-chemical and cultural practices (e.g. botanical neem formulations, pheromone traps, drainage) cited in ICAR research.
+3. If the provided context is insufficient to formulate a verified answer, explicitly state the limitation and advise the farmer to consult their local Krishi Vigyan Kendra (KVK).
+
 LANGUAGE: {'Respond strictly in simple, everyday HINDI' if is_hi else 'Respond strictly in clear ENGLISH'}.
 
 Strictly output valid JSON matching this schema:

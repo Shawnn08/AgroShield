@@ -49,10 +49,18 @@ class AgriculturalRetriever:
             sql += " AND (c.crop_name ILIKE :crop_name OR c.crop_name IS NULL)"
             params["crop_name"] = f"%{crop_name}%"
 
-        sql += """
-            ORDER BY e.embedding <=> CAST(:query_vector AS vector) ASC
-            LIMIT :limit;
-        """
+        if growth_stage:
+            sql += """
+                ORDER BY (CASE WHEN c.growth_stage ILIKE :stage THEN 0 ELSE 1 END) ASC,
+                         e.embedding <=> CAST(:query_vector AS vector) ASC
+                LIMIT :limit;
+            """
+            params["stage"] = f"%{growth_stage}%"
+        else:
+            sql += """
+                ORDER BY e.embedding <=> CAST(:query_vector AS vector) ASC
+                LIMIT :limit;
+            """
 
         results = db.execute(text(sql), params).fetchall()
 
