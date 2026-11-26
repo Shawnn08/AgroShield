@@ -110,194 +110,40 @@ class AgentOrchestrator:
         self.db.commit()
         self.db.refresh(agent_run)
 
-        execution_steps_log = []
+        # Initial State for LangGraph StateGraph Execution
+        initial_state = {
+            "orchestrator": self,
+            "user_id": user_id,
+            "query_text": query_text,
+            "conversation_id": str(conv.id),
+            "language": language,
+            "agent_run_id": str(agent_run.id),
+            "user_message_id": str(user_msg.id),
+            "farmer_name": user.full_name or "Farmer",
+            "crop_id": None,
+            "crop_common_name": "Cotton",
+            "crop_hindi_name": "कपास",
+            "growth_stage_id": None,
+            "stage_name": "Flowering & Boll Formation",
+            "lat": 20.7002,
+            "lon": 77.0082,
+            "district": "Akola",
+            "state": "Maharashtra",
+            "farm_id": None,
+            "farm_crop_id": None,
+            "weather_data": {},
+            "risk_result": {},
+            "assessment_id": None,
+            "rag_evidence": [],
+            "advisory_content": {},
+            "advisory_id": None,
+            "execution_steps_log": []
+        }
 
         try:
-            # -----------------------------------------------------------------
-            # Step 1: Understand Question Intent
-            # -----------------------------------------------------------------
-            s1_start = time.time()
-            step1 = self._log_step(
-                agent_run, 1, "Understanding Query & Intent", "SUCCESS",
-                f"Analyzing farmer inquiry: '{query_text}' with target language '{language}'",
-                details={"query": query_text, "language": language},
-                latency_ms=int((time.time() - s1_start) * 1000)
-            )
-            execution_steps_log.append({"step": step1.step_name, "summary": step1.summary, "status": "SUCCESS"})
-
-            # -----------------------------------------------------------------
-            # Step 2: Fetch Farm Context & Derive Growth Stage
-            # -----------------------------------------------------------------
-            s2_start = time.time()
-            profile = self.db.query(FarmerProfile).filter(FarmerProfile.user_id == user.id).first()
-            lat = float(profile.latitude) if profile and profile.latitude else 20.7002
-            lon = float(profile.longitude) if profile and profile.longitude else 77.0082
-            district = profile.district if profile and profile.district else "Akola"
-            state = profile.state if profile and profile.state else "Maharashtra"
-
-            # Fetch active crop
-            farm = self.db.query(Farm).filter(Farm.farmer_profile_id == profile.id).first() if profile else None
-            farm_crop = self.db.query(FarmCrop).filter(FarmCrop.farm_id == farm.id).first() if farm else None
-            
-            crop = farm_crop.crop if farm_crop else self.db.query(CropCatalog).filter(CropCatalog.common_name == "Cotton").first()
-            growth_stage = None
-            if farm_crop:
-                growth_stage = CropRiskEngine.estimate_growth_stage(farm_crop.sowing_date, crop.id, self.db)
-                if not farm_crop.current_growth_stage_id and growth_stage:
-                    farm_crop.current_growth_stage_id = growth_stage.id
-                    self.db.commit()
-
-            stage_name = growth_stage.stage_name if growth_stage else "Flowering & Boll Formation"
-            step2 = self._log_step(
-                agent_run, 2, "Checking Farm Context & Phenology", "SUCCESS",
-                f"Identified farm in {district}, {state}. Crop: {crop.common_name} ({crop.hindi_name}), Phenological Stage: {stage_name}",
-                details={"crop": crop.common_name, "stage": stage_name, "coordinates": [lat, lon]},
-                latency_ms=int((time.time() - s2_start) * 1000)
-            )
-            execution_steps_log.append({"step": step2.step_name, "summary": step2.summary, "status": "SUCCESS"})
-
-            # -----------------------------------------------------------------
-            # Step 3: Fetch Live Hyperlocal Weather
-            # -----------------------------------------------------------------
-            s3_start = time.time()
-            weather_data = await WeatherClient.get_current_and_forecast(lat, lon)
-            s3_lat = int((time.time() - s3_start) * 1000)
-            
-            self._log_tool(agent_run, "get_weather_forecast", {"lat": lat, "lon": lon}, weather_data["provenance"], "SUCCESS", s3_lat)
-            
-            curr = weather_data["current"]
-            step3 = self._log_step(
-                agent_run, 3, "Fetching Live Weather Intelligence", "SUCCESS",
-                f"Retrieved live observation for {district}: {curr['temperature_c']}°C, {curr['relative_humidity_pct']}% humidity, 7-day forecast active.",
-                details={"current": curr, "forecast_days": len(weather_data["daily_forecast"])},
-                latency_ms=s3_lat
-            )
-            execution_steps_log.append({"step": step3.step_name, "summary": step3.summary, "status": "SUCCESS"})
-
-            # -----------------------------------------------------------------
-            # Step 4: Deterministic Crop Risk Engine
-            # -----------------------------------------------------------------
-            s4_start = time.time()
-            risk_result = CropRiskEngine.evaluate_risk(
-                crop=crop,
-                stage=growth_stage,
-                current_weather=weather_data["current"],
-                forecast_daily=weather_data["daily_forecast"],
-                db=self.db
-            )
-            s4_lat = int((time.time() - s4_start) * 1000)
-            self._log_tool(agent_run, "calculate_crop_risk", {"crop": crop.common_name, "stage": stage_name}, risk_result, "SUCCESS", s4_lat)
-
-            # Persist Risk Assessment
-            assessment = None
-            if farm_crop:
-                assessment = CropRiskAssessment(
-                    farm_crop_id=farm_crop.id,
-                    agent_run_id=agent_run.id,
-                    risk_level=risk_result["risk_level"],
-                    risk_score=risk_result["risk_score"],
-                    primary_factors=risk_result["primary_factors"],
-                    calculated_conditions=risk_result["calculated_conditions"],
-                    raw_metrics=weather_data["current"],
-                    limitations=risk_result["limitations"]
-                )
-                self.db.add(assessment)
-                self.db.commit()
-                self.db.refresh(assessment)
-
-            step4 = self._log_step(
-                agent_run, 4, "Calculating Deterministic Crop Risk", "SUCCESS",
-                f"Crop Risk evaluated: {risk_result['risk_level']} (Score: {risk_result['risk_score']}/100). {len(risk_result['primary_factors'])} agronomical risk factors triggered.",
-                details=risk_result,
-                latency_ms=s4_lat
-            )
-            execution_steps_log.append({"step": step4.step_name, "summary": step4.summary, "status": "SUCCESS"})
-
-            # -----------------------------------------------------------------
-            # Step 5: Agricultural Knowledge RAG Retrieval
-            # -----------------------------------------------------------------
-            s5_start = time.time()
-            rag_evidence = AgriculturalRetriever.search(
-                query=query_text,
-                db=self.db,
-                crop_name=crop.common_name,
-                growth_stage=stage_name,
-                top_k=3
-            )
-            s5_lat = int((time.time() - s5_start) * 1000)
-            self._log_tool(agent_run, "retrieve_agricultural_knowledge", {"query": query_text, "crop": crop.common_name}, {"evidence_count": len(rag_evidence)}, "SUCCESS", s5_lat)
-
-            step5 = self._log_step(
-                agent_run, 5, "Retrieving ICAR Agricultural Knowledge", "SUCCESS",
-                f"Retrieved {len(rag_evidence)} verified agronomic passages from ICAR packages of practices.",
-                details={"evidence": rag_evidence},
-                latency_ms=s5_lat
-            )
-            execution_steps_log.append({"step": step5.step_name, "summary": step5.summary, "status": "SUCCESS"})
-
-            # -----------------------------------------------------------------
-            # Step 6: Gemini Synthesis & Structured Advisory Generation
-            # -----------------------------------------------------------------
-            s6_start = time.time()
-            advisory_content = await self._synthesize_with_gemini(
-                farmer_name=user.full_name,
-                crop_name=f"{crop.common_name} ({crop.hindi_name})",
-                growth_stage=stage_name,
-                location=f"{district}, {state}",
-                weather=weather_data["current"],
-                risk=risk_result,
-                evidence=rag_evidence,
-                farmer_query=query_text,
-                language=language
-            )
-            s6_lat = int((time.time() - s6_start) * 1000)
-
-            # Persist Advisory
-            adv = None
-            if farm_crop:
-                adv = Advisory(
-                    farm_crop_id=farm_crop.id,
-                    conversation_id=conv.id,
-                    agent_run_id=agent_run.id,
-                    risk_assessment_id=assessment.id if assessment else None,
-                    language=language,
-                    title=advisory_content.get("title", f"{crop.hindi_name} सुरक्षा सलाह"),
-                    summary=advisory_content.get("summary", ""),
-                    detailed_steps=advisory_content.get("actionable_steps", []),
-                    urgency="URGENT" if risk_result["risk_level"] in ["HIGH", "SEVERE"] else "NORMAL"
-                )
-                self.db.add(adv)
-                self.db.commit()
-                self.db.refresh(adv)
-
-                # Save citations
-                for ev in rag_evidence:
-                    cit = AdvisoryCitation(
-                        advisory_id=adv.id,
-                        document_chunk_id=ev["chunk_id"],
-                        cited_text_snippet=ev["text"][:250],
-                        similarity_score=ev.get("similarity"),
-                        page_number=ev.get("page_number")
-                    )
-                    self.db.add(cit)
-                self.db.commit()
-
-            # Record assistant response message
-            assistant_msg = ConversationMessage(
-                conversation_id=conv.id,
-                sender_role="assistant",
-                content=json.dumps(advisory_content, ensure_ascii=False),
-                language=language
-            )
-            self.db.add(assistant_msg)
-
-            step6 = self._log_step(
-                agent_run, 6, "Synthesizing Personalized Vernacular Advisory", "SUCCESS",
-                f"Generated grounded {language.upper()} advisory with citations and structured action plan.",
-                details={"title": advisory_content.get("title")},
-                latency_ms=s6_lat
-            )
-            execution_steps_log.append({"step": step6.step_name, "summary": step6.summary, "status": "SUCCESS"})
+            # Execute through compiled LangGraph StateGraph pipeline
+            from backend.app.agents.graph import agroshield_langgraph
+            final_state = await agroshield_langgraph.ainvoke(initial_state)
 
             # Mark Agent Run Completed
             agent_run.status = "COMPLETED"
@@ -308,11 +154,11 @@ class AgentOrchestrator:
             return {
                 "conversation_id": str(conv.id),
                 "agent_run_id": str(agent_run.id),
-                "execution_trace": execution_steps_log,
-                "risk_assessment": risk_result,
-                "advisory": advisory_content,
-                "citations": rag_evidence,
-                "weather_snapshot": weather_data["current"]
+                "execution_trace": final_state.get("execution_steps_log", []),
+                "risk_assessment": final_state.get("risk_result", {}),
+                "advisory": final_state.get("advisory_content", {}),
+                "citations": final_state.get("rag_evidence", []),
+                "weather_snapshot": final_state.get("weather_data", {}).get("current", {})
             }
 
         except Exception as exc:

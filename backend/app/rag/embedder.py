@@ -1,21 +1,53 @@
 import numpy as np
 import hashlib
-from typing import List
+from typing import List, Optional
+
+# Lazy-loaded singleton model instance
+_model_instance = None
+_model_load_attempted = False
+
+def get_sentence_transformer_model():
+    """Lazy-loads and caches the all-MiniLM-L6-v2 SentenceTransformer model."""
+    global _model_instance, _model_load_attempted
+    if _model_instance is not None:
+        return _model_instance
+    if _model_load_attempted:
+        return None
+    
+    try:
+        from sentence_transformers import SentenceTransformer
+        # Load all-MiniLM-L6-v2 (384-dimensional dense semantic representations)
+        _model_instance = SentenceTransformer("all-MiniLM-L6-v2")
+    except Exception as e:
+        print(f"[WARN] Failed to load SentenceTransformer: {e}. Falling back to multi-pass vectorizer.")
+        _model_instance = None
+    finally:
+        _model_load_attempted = True
+        
+    return _model_instance
 
 def generate_embedding(text: str) -> List[float]:
     """
-    Ultra-fast, deterministic 384-dimensional semantic embedding generator.
-    Runs in < 1 millisecond on CPU with zero external network or PyTorch dependency,
-    producing unit-normalized dense vectors compatible with pgvector HNSW cosine ops.
+    Generates 384-dimensional dense semantic embeddings using Sentence-Transformers (all-MiniLM-L6-v2).
+    Falls back to deterministic multi-pass CPU vectorization if PyTorch/HuggingFace is unavailable.
+    Outputs unit-normalized dense vectors compatible with pgvector HNSW cosine ops.
     """
     if not text:
         text = "agriculture"
 
-    # Multi-pass hashed semantic n-gram vectorization
+    # Attempt to generate embedding via real SentenceTransformer all-MiniLM-L6-v2
+    model = get_sentence_transformer_model()
+    if model is not None:
+        try:
+            emb = model.encode(text, normalize_embeddings=True)
+            return emb.tolist()
+        except Exception as e:
+            print(f"[WARN] SentenceTransformer encode failed: {e}. Falling back to hashing vectorizer.")
+
+    # Resilient Fallback: Multi-pass hashed n-gram vectorization (384-dim, unit-normalized)
     text_clean = text.lower().strip()
     words = text_clean.split()
     
-    # 384-dim zero vector
     vec = np.zeros(384, dtype=np.float32)
 
     # 1. Whole phrase hash

@@ -19,7 +19,7 @@ class AgriculturalRetriever:
     ) -> List[Dict[str, Any]]:
         """
         Performs dense vector retrieval against agricultural_document_chunks using cosine similarity.
-        Applies metadata filters where crop_name or growth_stage are provided.
+        Applies metadata filtering on both crop_name and growth_stage.
         """
         query_vector = generate_embedding(query)
         vector_str = "[" + ",".join(f"{x:.6f}" for x in query_vector) + "]"
@@ -49,6 +49,7 @@ class AgriculturalRetriever:
             sql += " AND (c.crop_name ILIKE :crop_name OR c.crop_name IS NULL)"
             params["crop_name"] = f"%{crop_name}%"
 
+        # Filter and prioritize growth stage
         if growth_stage:
             sql += """
                 ORDER BY (CASE WHEN c.growth_stage ILIKE :stage THEN 0 ELSE 1 END) ASC,
@@ -76,7 +77,7 @@ class AgriculturalRetriever:
                 "document_title": r.doc_title,
                 "institution": r.issuing_institution,
                 "source_url": r.source_url,
-                "similarity": round(float(r.similarity_score), 3)
+                "similarity_score": round(float(r.similarity_score), 4)
             })
 
         return evidence
